@@ -160,32 +160,37 @@ export function buildRobotRig() {
   const root = new THREE.Group();
   root.name = 'Cobot7DOF';
 
-  // Precision Lab Pedestal
+  // Compact CNC Stepped Cobot Mounting Flange flush on the optical workbench
   const pedestal = new THREE.Group();
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.12, 40), mats.darkCarbon);
-  plinth.position.y = 0.06;
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.188, 0.024, 48), mats.darkCarbon);
+  plinth.position.y = 0.012;
   plinth.receiveShadow = true;
   plinth.castShadow = true;
   pedestal.add(plinth);
 
-  const upperPlinth = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.14, 36), mats.housing);
-  upperPlinth.position.y = 0.19;
+  const upperPlinth = new THREE.Mesh(new THREE.CylinderGeometry(0.156, 0.165, 0.022, 48), mats.housing);
+  upperPlinth.position.y = 0.035;
   upperPlinth.castShadow = true;
   upperPlinth.receiveShadow = true;
   pedestal.add(upperPlinth);
 
-  const baseLed = new THREE.Mesh(new THREE.TorusGeometry(0.435, 0.007, 12, 64), mats.signal);
+  const topCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.152, 0.02, 48), mats.darkCarbon);
+  topCollar.position.y = 0.055;
+  topCollar.castShadow = true;
+  pedestal.add(topCollar);
+
+  const baseLed = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.0045, 10, 56), mats.signal);
   baseLed.rotation.x = Math.PI / 2;
-  baseLed.position.y = 0.122;
+  baseLed.position.y = 0.025;
   pedestal.add(baseLed);
 
-  addBoltRing(pedestal, 0.34, 0.125, 12, mats.copper);
+  addBoltRing(pedestal, 0.168, 0.026, 12, mats.copper);
   root.add(pedestal);
 
-  // J1: Base Yaw (Y)
+  // J1: Base Yaw (Y) mounted flush on workbench flange
   const j1 = new THREE.Group();
   j1.name = 'J1';
-  j1.position.set(0, 0.26, 0);
+  j1.position.set(0, 0.065, 0);
   pedestal.add(j1);
 
   const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.19, 0.22, 32), mats.shell);

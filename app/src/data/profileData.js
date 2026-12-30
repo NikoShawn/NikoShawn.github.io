@@ -29,6 +29,12 @@ export const PROFILE_DATA = {
       zh: '下方可一键切换「鼠标 IK / 点选抓取」 · 直接点击桌面 3D 工件即可抓取 · 拖拽背景 360° 观察',
       en: 'Switch between Pointer IK & Select-to-Grasp below · Click any 3D object on table to grasp · Drag background to orbit',
     },
+    views: {
+      studio: { zh: '平视主视角', en: 'Studio 3/4' },
+      closeup: { zh: '抓取特写', en: 'Close-Up' },
+      side: { zh: '侧面视角', en: 'Side' },
+      top: { zh: '俯视工位', en: 'Top' },
+    },
     modes: {
       track: { zh: '鼠标跟随 IK', en: 'Pointer IK' },
       grasp: { zh: '点选目标抓取', en: 'Select & Grasp' },

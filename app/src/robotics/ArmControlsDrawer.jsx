@@ -11,6 +11,8 @@ export default function ArmControlsDrawer({
   onToggleOpen,
   mode,
   onChangeMode,
+  cameraView,
+  onSelectCameraView,
   jointAngles,
   onJointChange,
   fingerCurls,
@@ -34,6 +36,19 @@ export default function ArmControlsDrawer({
   return (
     <div className="arm-controls-anchor">
       <div className="controls-toggle-row">
+        <div className="view-switcher" role="group" aria-label="Camera Viewpoints">
+          {['studio', 'closeup', 'side', 'top'].map((vKey) => (
+            <button
+              key={vKey}
+              type="button"
+              className={`view-pill ${cameraView === vKey ? 'active' : ''}`}
+              onClick={() => onSelectCameraView(vKey)}
+            >
+              {copy.views[vKey][lang]}
+            </button>
+          ))}
+        </div>
+
         <button
           type="button"
           className={`hud-chip-btn ${isGripping ? 'amber-active' : ''}`}
@@ -44,15 +59,6 @@ export default function ArmControlsDrawer({
         >
           <span>●</span>
           <span>{ctrl.gripHold[lang]}</span>
-        </button>
-
-        <button
-          type="button"
-          className="hud-chip-btn"
-          onClick={onResetView}
-        >
-          <span>↺</span>
-          <span>{ctrl.resetCam[lang]}</span>
         </button>
 
         <button

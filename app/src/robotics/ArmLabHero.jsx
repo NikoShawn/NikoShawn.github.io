@@ -15,13 +15,14 @@ import { useLang } from '../context/LangContext';
 
 const HOME_ANGLES = JOINT_LIMITS.map((j) => j.home);
 
-// Proportionate ~70mm tabletop workpieces matched to the 150mm open / 70mm contact hand jaw
+// Lateral right-to-left workbench layout: Supply objects on RIGHT, Target Stations on LEFT
+// so the arm sweeps across the front studio camera in crisp full side-front silhouette!
 const OBJECT_SPECS = [
   {
     id: 'cube',
     colorHex: 0x0284c7,
     emissiveHex: 0x0369a1,
-    homePos: new THREE.Vector3(0.72, 0.036, 0.34),
+    homePos: new THREE.Vector3(0.56, 0.036, 0.24),
     halfH: 0.036,
     contactCurl: [0.225, 0.225, 0.23, 0.225, 0.21],
   },
@@ -29,7 +30,7 @@ const OBJECT_SPECS = [
     id: 'prism',
     colorHex: 0xd97706,
     emissiveHex: 0xb45309,
-    homePos: new THREE.Vector3(0.58, 0.041, 0.62),
+    homePos: new THREE.Vector3(0.46, 0.041, 0.46),
     halfH: 0.041,
     contactCurl: [0.24, 0.24, 0.245, 0.24, 0.225],
   },
@@ -37,16 +38,35 @@ const OBJECT_SPECS = [
     id: 'core',
     colorHex: 0x059669,
     emissiveHex: 0x047857,
-    homePos: new THREE.Vector3(0.28, 0.038, 0.8),
+    homePos: new THREE.Vector3(0.28, 0.038, 0.58),
     halfH: 0.038,
     contactCurl: [0.23, 0.235, 0.238, 0.232, 0.215],
   },
 ];
 
 const DROP_ZONES = {
-  zoneA: new THREE.Vector3(-0.14, 0, 0.74),
-  zoneB: new THREE.Vector3(-0.38, 0, 0.54),
-  custom: new THREE.Vector3(-0.24, 0, 0.64),
+  zoneA: new THREE.Vector3(-0.32, 0, 0.5),
+  zoneB: new THREE.Vector3(-0.5, 0, 0.3),
+  custom: new THREE.Vector3(-0.14, 0, 0.54),
+};
+
+const CAMERA_PRESETS = {
+  studio: {
+    pos: new THREE.Vector3(-0.06, 1.16, 4.68),
+    target: new THREE.Vector3(-0.02, 0.50, 0.02),
+  },
+  closeup: {
+    pos: new THREE.Vector3(0.46, 0.64, 2.32),
+    target: new THREE.Vector3(0.46, 0.18, 0.34),
+  },
+  side: {
+    pos: new THREE.Vector3(2.52, 1.06, 2.85),
+    target: new THREE.Vector3(0.28, 0.38, 0.18),
+  },
+  top: {
+    pos: new THREE.Vector3(0.36, 2.65, 2.75),
+    target: new THREE.Vector3(0.15, 0.18, 0.25),
+  },
 };
 
 const PHASE_DURATIONS = {
@@ -74,6 +94,7 @@ export default function ArmLabHero() {
   const canvasHostRef = useRef(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mode, setMode] = useState('track');
+  const [cameraView, setCameraView] = useState('studio');
   const [isGripping, setIsGripping] = useState(false);
   const [selectedObjId, setSelectedObjId] = useState('cube');
   const [dropZone, setDropZone] = useState('zoneA');
@@ -99,7 +120,8 @@ export default function ArmLabHero() {
     pointerTarget: new THREE.Vector3(0.45, 0.84, 0.62),
     holdingGrip: false,
     isOrbiting: false,
-    resetCameraRequested: false,
+    cameraPresetKey: 'studio',
+    cameraTransitioning: false,
     dropZone: 'zoneA',
     customZonePos: DROP_ZONES.custom.clone(),
     hasCustomZone: false,
@@ -185,13 +207,19 @@ export default function ArmLabHero() {
     setFingerCurlsUI(preset.slice());
   }, []);
 
+  const handleSelectCameraView = useCallback((viewKey) => {
+    setCameraView(viewKey);
+    stateRef.current.cameraPresetKey = viewKey;
+    stateRef.current.cameraTransitioning = true;
+  }, []);
+
   const handleResetView = useCallback(() => {
-    stateRef.current.resetCameraRequested = true;
+    handleSelectCameraView('studio');
     stateRef.current.pointerNDC.set(0.16, 0.05);
     if (stateRef.current.mode === 'manual') {
       handleChangeMode('track');
     }
-  }, [handleChangeMode]);
+  }, [handleChangeMode, handleSelectCameraView]);
 
   const handleGripStart = useCallback(() => {
     stateRef.current.holdingGrip = true;
@@ -211,12 +239,11 @@ export default function ArmLabHero() {
     const height = host.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0xf2f6fb, 0.048);
+    scene.fog = new THREE.FogExp2(0xf2f6fb, 0.038);
 
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 40);
-    const defaultCamPos = new THREE.Vector3(1.68, 2.26, 3.68);
-    const defaultCamTarget = new THREE.Vector3(-0.16, 0.42, 0.28);
-    camera.position.copy(defaultCamPos);
+    // 28-deg telephoto-portrait FOV eliminates wide-angle distortion (matching #1's crisp studio look)
+    const camera = new THREE.PerspectiveCamera(28, width / height, 0.1, 45);
+    camera.position.copy(CAMERA_PRESETS.studio.pos);
 
     let renderer;
     try {
@@ -265,26 +292,54 @@ export default function ArmLabHero() {
     const workcellGroup = new THREE.Group();
     scene.add(workcellGroup);
 
-    const floorPlane = new THREE.Mesh(
-      new THREE.CircleGeometry(7.5, 64),
-      new THREE.MeshStandardMaterial({
-        color: 0xe8eef5,
-        metalness: 0.06,
-        roughness: 0.75,
-      }),
-    );
-    floorPlane.rotation.x = -Math.PI / 2;
+    // Raised Architectural Optical Robotics Workbench Tabletop (y = 0 top plane)
+    const tabletopMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      metalness: 0.08,
+      roughness: 0.62,
+    });
+    const floorPlane = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.046, 1.02), tabletopMat);
+    floorPlane.position.set(0.03, -0.023, 0.24);
     floorPlane.receiveShadow = true;
+    floorPlane.castShadow = true;
     workcellGroup.add(floorPlane);
 
-    const polarGrid = new THREE.PolarGridHelper(3.4, 12, 6, 72, 0x0284c7, 0x94a3b8);
-    polarGrid.position.y = 0.003;
-    polarGrid.material.opacity = 0.28;
-    polarGrid.material.transparent = true;
-    workcellGroup.add(polarGrid);
+    // Anodized dark-slate front chamfer edge & recessed table apron
+    const frontTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(1.564, 0.015, 0.018),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.3 }),
+    );
+    frontTrim.position.set(0.03, -0.008, 0.752);
+    workcellGroup.add(frontTrim);
+
+    const tableApron = new THREE.Mesh(
+      new THREE.BoxGeometry(1.42, 0.42, 0.88),
+      new THREE.MeshStandardMaterial({ color: 0xdbe3ee, metalness: 0.12, roughness: 0.75 }),
+    );
+    tableApron.position.set(0.03, -0.256, 0.24);
+    tableApron.receiveShadow = true;
+    workcellGroup.add(tableApron);
+
+    // Crisp CAD optical breadboard grid on tabletop
+    const tableGrid = new THREE.GridHelper(1.48, 16, 0x0284c7, 0x94a3b8);
+    tableGrid.position.set(0.03, 0.0015, 0.24);
+    tableGrid.scale.set(1.0, 1, 0.64);
+    tableGrid.material.opacity = 0.26;
+    tableGrid.material.transparent = true;
+    workcellGroup.add(tableGrid);
+
+    // Subtle studio floor far below workbench
+    const studioFloor = new THREE.Mesh(
+      new THREE.CircleGeometry(9, 48),
+      new THREE.MeshStandardMaterial({ color: 0xe6edf6, metalness: 0.04, roughness: 0.88 }),
+    );
+    studioFloor.rotation.x = -Math.PI / 2;
+    studioFloor.position.y = -0.47;
+    studioFloor.receiveShadow = true;
+    workcellGroup.add(studioFloor);
 
     const updateRigOffset = (w) => {
-      const offsetX = w > 900 ? 0.48 : 0;
+      const offsetX = w > 900 ? 0.52 : 0;
       rig.root.position.set(offsetX, 0, 0);
       workcellGroup.position.set(offsetX, 0, 0);
     };
@@ -553,17 +608,18 @@ export default function ArmLabHero() {
     stateRef.current.resetWorkcell = resetWorkcell;
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.copy(defaultCamTarget);
+    controls.target.copy(CAMERA_PRESETS.studio.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
     controls.enableZoom = false;
     controls.enablePan = false;
-    controls.minPolarAngle = 0.35;
-    controls.maxPolarAngle = Math.PI / 2 - 0.08;
+    controls.minPolarAngle = 0.28;
+    controls.maxPolarAngle = Math.PI / 2 - 0.04;
     controls.rotateSpeed = 0.65;
 
     controls.addEventListener('start', () => {
       stateRef.current.isOrbiting = true;
+      stateRef.current.cameraTransitioning = false;
     });
     controls.addEventListener('end', () => {
       stateRef.current.isOrbiting = false;
@@ -637,10 +693,10 @@ export default function ArmLabHero() {
 
       if (stateRef.current.mode === 'grasp') {
         const floorHits = raycaster.intersectObject(floorPlane, false);
-        if (floorHits.length > 0) {
+        if (floorHits.length > 0 && floorHits[0].point.y > -0.008) {
           const localPt = workcellGroup.worldToLocal(floorHits[0].point.clone());
           const r = Math.hypot(localPt.x, localPt.z);
-          if (r >= 0.4 && r <= 0.94 && localPt.z >= -0.08) {
+          if (r >= 0.28 && r <= 0.72 && localPt.z >= 0.05 && localPt.z <= 0.66) {
             stateRef.current.customZonePos.set(localPt.x, 0, localPt.z);
             stateRef.current.dropZone = 'custom';
             stateRef.current.hasCustomZone = true;
@@ -655,7 +711,9 @@ export default function ArmLabHero() {
 
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
-        stateRef.current.resetCameraRequested = true;
+        stateRef.current.cameraPresetKey = 'studio';
+        stateRef.current.cameraTransitioning = true;
+        setCameraView('studio');
       } else if (e.code === 'Space' && document.activeElement === document.body) {
         e.preventDefault();
         stateRef.current.holdingGrip = true;
@@ -723,11 +781,16 @@ export default function ArmLabHero() {
       const elapsed = clock.elapsedTime;
       const baseX = rig.root.position.x;
 
-      if (st.resetCameraRequested) {
-        camera.position.lerp(defaultCamPos, 1 - Math.exp(-8 * dt));
-        controls.target.lerp(defaultCamTarget, 1 - Math.exp(-8 * dt));
-        if (camera.position.distanceTo(defaultCamPos) < 0.02) {
-          st.resetCameraRequested = false;
+      if (st.cameraTransitioning) {
+        const preset = CAMERA_PRESETS[st.cameraPresetKey] || CAMERA_PRESETS.studio;
+        const camAlpha = 1 - Math.exp(-7.5 * dt);
+        camera.position.lerp(preset.pos, camAlpha);
+        controls.target.lerp(preset.target, camAlpha);
+        if (
+          camera.position.distanceTo(preset.pos) < 0.015 &&
+          controls.target.distanceTo(preset.target) < 0.015
+        ) {
+          st.cameraTransitioning = false;
         }
       }
 
@@ -757,13 +820,13 @@ export default function ArmLabHero() {
         trajLine.visible = false;
         settleAnyAttachedObject(false);
 
-        const az = st.pointerNDC.x * 0.95;
-        const radius = 0.84 - 0.12 * Math.abs(st.pointerNDC.x);
-        const y = THREE.MathUtils.clamp(0.76 + st.pointerNDC.y * 0.42, 0.24, 1.18);
+        const az = st.pointerNDC.x * 0.9;
+        const radius = 0.68 - 0.08 * Math.abs(st.pointerNDC.x);
+        const y = THREE.MathUtils.clamp(0.56 + st.pointerNDC.y * 0.34, 0.16, 0.92);
         desiredTarget.set(
           baseX + Math.sin(az) * radius,
           y,
-          Math.cos(az) * radius * 0.85,
+          Math.cos(az) * radius * 0.8,
         );
         st.pointerTarget.lerp(desiredTarget, 1 - Math.exp(-10 * dt));
 
@@ -935,11 +998,11 @@ export default function ArmLabHero() {
           // Attentive overhead ready hover above the workcell
           trajLine.visible = false;
           desiredTarget.set(
-            baseX + 0.18 + Math.sin(elapsed * 1.1) * 0.04,
-            0.78 + Math.cos(elapsed * 1.4) * 0.025,
-            0.58,
+            baseX + 0.06 + Math.sin(elapsed * 1.1) * 0.04,
+            0.52 + Math.cos(elapsed * 1.4) * 0.02,
+            0.42,
           );
-          const readyQuat = makeOverheadGraspQuat(0.18, 0.58);
+          const readyQuat = makeOverheadGraspQuat();
           st.pointerTarget.lerp(desiredTarget, 1 - Math.exp(-6 * dt));
           const solved = solvePoseIK(rig, st.currentAngles, st.pointerTarget, readyQuat, {
             iterations: 16,
@@ -1107,6 +1170,8 @@ export default function ArmLabHero() {
             onToggleOpen={() => setDrawerOpen((v) => !v)}
             mode={mode}
             onChangeMode={handleChangeMode}
+            cameraView={cameraView}
+            onSelectCameraView={handleSelectCameraView}
             jointAngles={jointAnglesUI}
             onJointChange={handleJointChange}
             fingerCurls={fingerCurlsUI}

@@ -50,18 +50,15 @@ function solve6x6(A, b) {
 }
 
 /**
- * Overhead precision claw orientation:
+ * Overhead precision claw orientation with lateral jaw silhouette:
  * +Y_hand (wrist -> palm -> fingertips) points straight DOWN toward the tabletop object,
- * and +Z_hand (thumb-to-fingers jaw closure axis) lies tangentially so the camera
- * clearly sees the opposing thumb and 4 fingers clamping opposite sides of the workpiece.
+ * and +Z_hand (thumb-to-fingers jaw closure axis) aligns laterally across the front studio camera
+ * so the opposing thumb (right) and 4 fingers (left) clamp the object in crisp unobstructed profile.
  */
-export function makeOverheadGraspQuat(localX, localZ) {
-  const len = Math.hypot(localX, localZ) || 1;
-  const rx = localX / len;
-  const rz = localZ / len;
-  const yAxis = new THREE.Vector3(rx * 0.14, -0.99, rz * 0.14).normalize();
-  const tangent = new THREE.Vector3(-rz, 0, rx);
-  const xAxis = new THREE.Vector3().crossVectors(yAxis, tangent).normalize();
+export function makeOverheadGraspQuat() {
+  const yAxis = new THREE.Vector3(0, -1, 0);
+  const zApprox = new THREE.Vector3(0.95, 0, 0.3).normalize();
+  const xAxis = new THREE.Vector3().crossVectors(yAxis, zApprox).normalize();
   const zAxis = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
   return new THREE.Quaternion().setFromRotationMatrix(
     new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis),
@@ -91,13 +88,13 @@ export function makeForwardTrackQuat(nx, ny) {
 export function makeWaveTargetPose(baseX, elapsed) {
   const swing = Math.sin(elapsed * 4.4);
   const pos = new THREE.Vector3(
-    baseX + 0.3 + swing * 0.15,
-    0.96 + Math.cos(elapsed * 8.8) * 0.02,
-    0.54,
+    baseX + 0.24 + swing * 0.14,
+    0.76 + Math.cos(elapsed * 8.8) * 0.02,
+    0.44,
   );
   // Palm inner face (+Z_hand) points directly toward viewer camera; fingers (+Y_hand) point UP & sway side-to-side
-  const zAxis = new THREE.Vector3(0.34, 0.14, 0.93).normalize();
-  const yApprox = new THREE.Vector3(swing * 0.36, 0.93, -0.1).normalize();
+  const zAxis = new THREE.Vector3(0.24, 0.1, 0.96).normalize();
+  const yApprox = new THREE.Vector3(swing * 0.36, 0.93, -0.08).normalize();
   const xAxis = new THREE.Vector3().crossVectors(yApprox, zAxis).normalize();
   const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
   const quat = new THREE.Quaternion().setFromRotationMatrix(
