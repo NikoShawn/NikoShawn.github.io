@@ -3,57 +3,67 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { buildRobotRig, HAND_GESTURES, JOINT_LIMITS } from './buildRobotRig';
-import { solveArmIK } from './solveIK';
+import {
+  solvePoseIK,
+  makeOverheadGraspQuat,
+  makeForwardTrackQuat,
+  makeWaveTargetPose,
+} from './solveIK';
 import ArmControlsDrawer from './ArmControlsDrawer';
 import { PROFILE_DATA } from '../data/profileData';
 import { useLang } from '../context/LangContext';
 
 const HOME_ANGLES = JOINT_LIMITS.map((j) => j.home);
 
+// Proportionate ~70mm tabletop workpieces matched to the 150mm open / 70mm contact hand jaw
 const OBJECT_SPECS = [
   {
     id: 'cube',
     colorHex: 0x0284c7,
     emissiveHex: 0x0369a1,
-    homePos: new THREE.Vector3(0.74, 0.055, 0.36),
-    halfH: 0.055,
-    grip: [0.84, 0.9, 0.92, 0.93, 0.93],
+    homePos: new THREE.Vector3(0.72, 0.036, 0.34),
+    halfH: 0.036,
+    contactCurl: [0.225, 0.225, 0.23, 0.225, 0.21],
   },
   {
     id: 'prism',
     colorHex: 0xd97706,
     emissiveHex: 0xb45309,
-    homePos: new THREE.Vector3(0.6, 0.06, 0.66),
-    halfH: 0.06,
-    grip: [0.86, 0.92, 0.94, 0.94, 0.94],
+    homePos: new THREE.Vector3(0.58, 0.041, 0.62),
+    halfH: 0.041,
+    contactCurl: [0.24, 0.24, 0.245, 0.24, 0.225],
   },
   {
     id: 'core',
     colorHex: 0x059669,
     emissiveHex: 0x047857,
-    homePos: new THREE.Vector3(0.3, 0.06, 0.84),
-    halfH: 0.06,
-    grip: [0.82, 0.88, 0.9, 0.9, 0.9],
+    homePos: new THREE.Vector3(0.28, 0.038, 0.8),
+    halfH: 0.038,
+    contactCurl: [0.23, 0.235, 0.238, 0.232, 0.215],
   },
 ];
 
 const DROP_ZONES = {
-  zoneA: new THREE.Vector3(-0.12, 0, 0.78),
-  zoneB: new THREE.Vector3(-0.38, 0, 0.56),
-  custom: new THREE.Vector3(-0.24, 0, 0.68),
+  zoneA: new THREE.Vector3(-0.14, 0, 0.74),
+  zoneB: new THREE.Vector3(-0.38, 0, 0.54),
+  custom: new THREE.Vector3(-0.24, 0, 0.64),
 };
 
 const PHASE_DURATIONS = {
-  approach: 0.82,
-  grasp: 0.92,
-  transport: 1.32,
-  release: 0.92,
-  retract: 0.72,
+  approach: 0.74,
+  descend: 0.56,
+  grasp: 0.44,
+  transport: 1.28,
+  release: 0.84,
+  retract: 0.52,
 };
 
-function smoothstep(t) {
+const STACK_STEP_Y = 0.076;
+
+// Minimum-jerk quintic trajectory polynomial (zero vel & zero acc at endpoints)
+function quintic(t) {
   const u = THREE.MathUtils.clamp(t, 0, 1);
-  return u * u * (3 - 2 * u);
+  return u * u * u * (10 + u * (-15 + 6 * u));
 }
 
 export default function ArmLabHero() {
@@ -72,22 +82,21 @@ export default function ArmLabHero() {
   const [jointAnglesUI, setJointAnglesUI] = useState(HOME_ANGLES);
   const [fingerCurlsUI, setFingerCurlsUI] = useState(HAND_GESTURES.open);
   const [telemetry, setTelemetry] = useState({
-    x: 0.42,
-    y: 1.18,
-    z: 0.58,
-    errMm: 1.2,
-    gripPct: 6,
+    x: 0.36,
+    y: 0.82,
+    z: 0.56,
+    errMm: 0.8,
+    gripPct: 2,
   });
 
-  // Mutable simulation state shared with Three.js loop
   const stateRef = useRef({
     mode: 'track',
     currentAngles: HOME_ANGLES.slice(),
     targetAngles: HOME_ANGLES.slice(),
     currentFingers: HAND_GESTURES.open.slice(),
     targetFingers: HAND_GESTURES.open.slice(),
-    pointerNDC: new THREE.Vector2(0.18, 0.12),
-    pointerTarget: new THREE.Vector3(0.55, 1.15, 0.62),
+    pointerNDC: new THREE.Vector2(0.16, 0.05),
+    pointerTarget: new THREE.Vector3(0.45, 0.84, 0.62),
     holdingGrip: false,
     isOrbiting: false,
     resetCameraRequested: false,
@@ -112,7 +121,7 @@ export default function ArmLabHero() {
       stateRef.current.targetFingers = HAND_GESTURES.open.slice();
     } else if (nextMode === 'demo') {
       stateRef.current.autoCooldown = 0.15;
-    } else if (nextMode === 'track') {
+    } else if (nextMode === 'track' || nextMode === 'wave') {
       stateRef.current.activeTask = null;
       setGraspPhase('idle');
       stateRef.current.targetFingers = HAND_GESTURES.open.slice();
@@ -165,7 +174,7 @@ export default function ArmLabHero() {
   }, []);
 
   const handleMasterGripChange = useCallback((val) => {
-    const next = [val * 0.9, val, val, val, val];
+    const next = [val * 0.92, val, val, val, val];
     stateRef.current.targetFingers = next;
     setFingerCurlsUI(next);
   }, []);
@@ -178,7 +187,7 @@ export default function ArmLabHero() {
 
   const handleResetView = useCallback(() => {
     stateRef.current.resetCameraRequested = true;
-    stateRef.current.pointerNDC.set(0.18, 0.12);
+    stateRef.current.pointerNDC.set(0.16, 0.05);
     if (stateRef.current.mode === 'manual') {
       handleChangeMode('track');
     }
@@ -202,11 +211,11 @@ export default function ArmLabHero() {
     const height = host.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0xf2f6fb, 0.05);
+    scene.fog = new THREE.FogExp2(0xf2f6fb, 0.048);
 
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 40);
-    const defaultCamPos = new THREE.Vector3(1.72, 2.32, 3.72);
-    const defaultCamTarget = new THREE.Vector3(-0.16, 0.36, 0.28);
+    const defaultCamPos = new THREE.Vector3(1.68, 2.26, 3.68);
+    const defaultCamTarget = new THREE.Vector3(-0.16, 0.42, 0.28);
     camera.position.copy(defaultCamPos);
 
     let renderer;
@@ -232,7 +241,6 @@ export default function ArmLabHero() {
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
 
-    // Daylight Robotics Showroom Lighting
     const hemi = new THREE.HemisphereLight(0xffffff, 0xdbe4f0, 1.05);
     scene.add(hemi);
 
@@ -251,11 +259,9 @@ export default function ArmLabHero() {
     warmFill.position.set(2.1, 1.0, -1.4);
     scene.add(warmFill);
 
-    // Build 7-DOF Arm + 5-Finger Dexterous Hand
     const rig = buildRobotRig();
     scene.add(rig.root);
 
-    // Workcell group locked to robot base coordinates (eliminates resize offset drift)
     const workcellGroup = new THREE.Group();
     scene.add(workcellGroup);
 
@@ -284,17 +290,16 @@ export default function ArmLabHero() {
     };
     updateRigOffset(width);
 
-    // Helper for double precision landing rings
-    function createZoneRing(colorHex, pos, radius = 0.125) {
+    function createZoneRing(colorHex, pos, radius = 0.12) {
       const g = new THREE.Group();
       const outer = new THREE.Mesh(
-        new THREE.RingGeometry(radius * 0.86, radius, 36),
-        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+        new THREE.RingGeometry(radius * 0.85, radius, 36),
+        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.75, side: THREE.DoubleSide }),
       );
       outer.rotation.x = -Math.PI / 2;
       const inner = new THREE.Mesh(
-        new THREE.RingGeometry(radius * 0.42, radius * 0.5, 32),
-        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.35, side: THREE.DoubleSide }),
+        new THREE.RingGeometry(radius * 0.4, radius * 0.48, 32),
+        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.36, side: THREE.DoubleSide }),
       );
       inner.rotation.x = -Math.PI / 2;
       g.add(outer, inner);
@@ -303,23 +308,20 @@ export default function ArmLabHero() {
       return g;
     }
 
-    // Target drop zone rings (Zone A, Zone B, Custom Spot)
     const zoneRings = {
-      zoneA: createZoneRing(0x0284c7, DROP_ZONES.zoneA, 0.135),
-      zoneB: createZoneRing(0xd97706, DROP_ZONES.zoneB, 0.135),
-      custom: createZoneRing(0x059669, DROP_ZONES.custom, 0.135),
+      zoneA: createZoneRing(0x0284c7, DROP_ZONES.zoneA, 0.125),
+      zoneB: createZoneRing(0xd97706, DROP_ZONES.zoneB, 0.125),
+      custom: createZoneRing(0x059669, DROP_ZONES.custom, 0.125),
     };
     zoneRings.custom.visible = false;
 
-    // 3 Selectable 3D Workpieces + Supply Pads
     const workpieces = {};
     const clickableMeshes = [];
 
     OBJECT_SPECS.forEach((spec) => {
-      // Subtle supply pad ring
       const pad = new THREE.Mesh(
-        new THREE.RingGeometry(0.085, 0.1, 28),
-        new THREE.MeshBasicMaterial({ color: spec.colorHex, transparent: true, opacity: 0.36, side: THREE.DoubleSide }),
+        new THREE.RingGeometry(0.068, 0.082, 28),
+        new THREE.MeshBasicMaterial({ color: spec.colorHex, transparent: true, opacity: 0.4, side: THREE.DoubleSide }),
       );
       pad.rotation.x = -Math.PI / 2;
       pad.position.set(spec.homePos.x, 0.005, spec.homePos.z);
@@ -327,25 +329,33 @@ export default function ArmLabHero() {
 
       let geo;
       if (spec.id === 'cube') {
-        geo = new THREE.BoxGeometry(0.105, 0.105, 0.105);
+        geo = new THREE.BoxGeometry(0.072, 0.072, 0.072);
       } else if (spec.id === 'prism') {
-        geo = new THREE.CylinderGeometry(0.054, 0.054, 0.115, 6);
+        geo = new THREE.CylinderGeometry(0.037, 0.037, 0.082, 6);
       } else {
-        geo = new THREE.DodecahedronGeometry(0.062, 0);
+        geo = new THREE.DodecahedronGeometry(0.041, 0);
       }
 
       const mat = new THREE.MeshStandardMaterial({
         color: spec.colorHex,
         emissive: spec.emissiveHex,
-        emissiveIntensity: 0.25,
-        metalness: 0.32,
-        roughness: 0.22,
+        emissiveIntensity: 0.22,
+        metalness: 0.3,
+        roughness: 0.24,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.position.copy(spec.homePos);
       mesh.userData.workpieceId = spec.id;
+
+      // Subtle wireframe edge accent so object orientation stays crisp during grasp & transport
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geo),
+        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 }),
+      );
+      mesh.add(edges);
+
       workcellGroup.add(mesh);
       clickableMeshes.push(mesh);
 
@@ -358,23 +368,22 @@ export default function ArmLabHero() {
       };
     });
 
-    // Hover highlight ring for interactive 3D object selection
     const hoverRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.105, 0.128, 36),
+      new THREE.RingGeometry(0.086, 0.105, 36),
       new THREE.MeshBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
     );
     hoverRing.rotation.x = -Math.PI / 2;
     hoverRing.visible = false;
     workcellGroup.add(hoverRing);
 
-    // 3D MoveIt-style Planned Trajectory Preview Line (dashed arc)
+    // 3D MoveIt-style Planned Trajectory Preview Line (dashed)
     const trajGeo = new THREE.BufferGeometry();
     const trajPts = new Float32Array(42 * 3);
     trajGeo.setAttribute('position', new THREE.BufferAttribute(trajPts, 3));
     const trajMat = new THREE.LineDashedMaterial({
       color: 0x0284c7,
-      dashSize: 0.045,
-      gapSize: 0.03,
+      dashSize: 0.04,
+      gapSize: 0.025,
       transparent: true,
       opacity: 0.78,
     });
@@ -383,66 +392,58 @@ export default function ArmLabHero() {
     workcellGroup.add(trajLine);
 
     function updateTrajectoryPreview(src, dst) {
-      const pts = [];
-      const pickHoverY = Math.max(0.62, src.y + 0.42);
-      const dropHoverY = Math.max(0.62, dst.y + 0.42);
-      const p0 = new THREE.Vector3(src.x, src.y + 0.11, src.z);
-      const p1 = new THREE.Vector3(src.x, pickHoverY, src.z);
-      const p2 = new THREE.Vector3(
-        (src.x + dst.x) * 0.5,
-        Math.max(pickHoverY, dropHoverY) + 0.24,
-        (src.z + dst.z) * 0.5,
-      );
-      const p3 = new THREE.Vector3(dst.x, dropHoverY, dst.z);
-      const p4 = new THREE.Vector3(dst.x, dst.y + 0.11, dst.z);
+      const liftY = Math.max(src.y, dst.y) + 0.24;
+      const apexY = liftY + 0.18;
+      const p0 = new THREE.Vector3(src.x, src.y + 0.04, src.z);
+      const p1 = new THREE.Vector3(src.x, liftY, src.z);
+      const p2 = new THREE.Vector3((src.x + dst.x) * 0.5, apexY, (src.z + dst.z) * 0.5);
+      const p3 = new THREE.Vector3(dst.x, liftY, dst.z);
+      const p4 = new THREE.Vector3(dst.x, dst.y + 0.04, dst.z);
 
       const curve = new THREE.CatmullRomCurve3([p0, p1, p2, p3, p4]);
       const sampled = curve.getPoints(41);
       const attr = trajGeo.getAttribute('position');
       for (let i = 0; i < sampled.length; i += 1) {
         attr.setXYZ(i, sampled[i].x, sampled[i].y, sampled[i].z);
-        pts.push(sampled[i]);
       }
       attr.needsUpdate = true;
       trajLine.computeLineDistances();
       trajLine.visible = true;
     }
 
-    // Ambient subtle studio particles
-    const pCount = 70;
+    // Subtle ambient particles
+    const pCount = 64;
     const pPos = new Float32Array(pCount * 3);
     for (let i = 0; i < pCount; i += 1) {
       const a = Math.random() * Math.PI * 2;
       const r = 1.2 + Math.random() * 3.4;
       pPos[i * 3] = Math.cos(a) * r;
-      pPos[i * 3 + 1] = 0.25 + Math.random() * 2.4;
+      pPos[i * 3 + 1] = 0.25 + Math.random() * 2.1;
       pPos[i * 3 + 2] = Math.sin(a) * r;
     }
     const pGeo = new THREE.BufferGeometry();
     pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
     const pMat = new THREE.PointsMaterial({
       color: 0x0284c7,
-      size: 0.022,
+      size: 0.02,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.2,
     });
     const particles = new THREE.Points(pGeo, pMat);
     scene.add(particles);
 
-    // Holographic pointer target reticle
     const reticle = new THREE.Group();
     const outerRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.055, 0.068, 32),
-      new THREE.MeshBasicMaterial({ color: 0x0284c7, side: THREE.DoubleSide, transparent: true, opacity: 0.78 }),
+      new THREE.RingGeometry(0.048, 0.06, 32),
+      new THREE.MeshBasicMaterial({ color: 0x0284c7, side: THREE.DoubleSide, transparent: true, opacity: 0.72 }),
     );
     const coreDot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.014, 12, 12),
+      new THREE.SphereGeometry(0.012, 12, 12),
       new THREE.MeshBasicMaterial({ color: 0xd97706 }),
     );
     reticle.add(outerRing, coreDot);
     scene.add(reticle);
 
-    // Helper: safely detach any held workpiece so nothing ever floats mid-air
     function settleAnyAttachedObject(snapToDest = true) {
       const task = stateRef.current.activeTask;
       Object.values(workpieces).forEach((wp) => {
@@ -462,19 +463,22 @@ export default function ArmLabHero() {
       Object.values(workpieces).forEach((wp) => {
         if (wp.id === excludeId || wp.attached) return;
         const d = Math.hypot(wp.restPos.x - targetXZ.x, wp.restPos.z - targetXZ.z);
-        if (d < 0.09) count += 1;
+        if (d < 0.085) count += 1;
       });
-      return halfH + count * 0.106;
+      return halfH + count * STACK_STEP_Y;
     }
 
     function settleStackAbove(pickedPos, pickedId) {
-      // If any other workpiece was stacked directly above the picked one, drop it cleanly
       const above = Object.values(workpieces)
         .filter((wp) => wp.id !== pickedId && !wp.attached)
-        .filter((wp) => Math.hypot(wp.restPos.x - pickedPos.x, wp.restPos.z - pickedPos.z) < 0.09 && wp.restPos.y > pickedPos.y + 0.04)
+        .filter(
+          (wp) =>
+            Math.hypot(wp.restPos.x - pickedPos.x, wp.restPos.z - pickedPos.z) < 0.085 &&
+            wp.restPos.y > pickedPos.y + 0.03,
+        )
         .sort((a, b) => a.restPos.y - b.restPos.y);
       above.forEach((wp) => {
-        wp.restPos.y = Math.max(wp.halfH, wp.restPos.y - 0.106);
+        wp.restPos.y = Math.max(wp.halfH, wp.restPos.y - STACK_STEP_Y);
         wp.mesh.position.copy(wp.restPos);
       });
     }
@@ -495,8 +499,7 @@ export default function ArmLabHero() {
         dstXZ = (DROP_ZONES[zoneKey] || DROP_ZONES.zoneA).clone();
       }
 
-      // If object is already sitting right on that target zone, return it cleanly to its home supply pad!
-      const alreadyAtDst = Math.hypot(srcPos.x - dstXZ.x, srcPos.z - dstXZ.z) < 0.09;
+      const alreadyAtDst = Math.hypot(srcPos.x - dstXZ.x, srcPos.z - dstXZ.z) < 0.085;
       if (alreadyAtDst && !explicitDstPos) {
         dstXZ = wp.homePos.clone();
       }
@@ -504,10 +507,23 @@ export default function ArmLabHero() {
       const dstY = computeStackY(dstXZ, objId, wp.halfH);
       const dstPos = new THREE.Vector3(dstXZ.x, dstY, dstXZ.z);
 
+      // Capture exact current EE pose in workcell local frame so t=0 has ZERO jump
+      rig.root.updateMatrixWorld(true);
+      const startEEWorld = rig.eeAnchor.getWorldPosition(new THREE.Vector3());
+      const startEELocal = workcellGroup.worldToLocal(startEEWorld.clone());
+      const startEEQuat = rig.handGroup.getWorldQuaternion(new THREE.Quaternion());
+
+      const srcQuat = makeOverheadGraspQuat(srcPos.x, srcPos.z);
+      const dstQuat = makeOverheadGraspQuat(dstPos.x, dstPos.z);
+
       stateRef.current.activeTask = {
         objId,
         srcPos,
         dstPos,
+        startPos: startEELocal,
+        startQuat: startEEQuat,
+        srcQuat,
+        dstQuat,
         phase: 'approach',
         t: 0,
         attachedInTask: false,
@@ -536,7 +552,6 @@ export default function ArmLabHero() {
     stateRef.current.dispatchGrasp = dispatchGrasp;
     stateRef.current.resetWorkcell = resetWorkcell;
 
-    // OrbitControls — disable wheel zoom so page scroll is never trapped!
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(defaultCamTarget);
     controls.enableDamping = true;
@@ -554,7 +569,6 @@ export default function ArmLabHero() {
       stateRef.current.isOrbiting = false;
     });
 
-    // Raycasting for direct 3D object picking & custom floor drop targeting
     const raycaster = new THREE.Raycaster();
     const rayNDC = new THREE.Vector2();
     let downClient = { x: 0, y: 0 };
@@ -572,13 +586,11 @@ export default function ArmLabHero() {
       const { nx, ny } = getCanvasNDC(e);
       stateRef.current.pointerNDC.set(nx, ny);
 
-      // Hover highlight check on 3D workpieces
       rayNDC.set(nx, ny);
       raycaster.setFromCamera(rayNDC, camera);
       const hits = raycaster.intersectObjects(clickableMeshes, false);
       if (hits.length > 0) {
-        const hitId = hits[0].object.userData.workpieceId;
-        stateRef.current.hoveredObjId = hitId;
+        stateRef.current.hoveredObjId = hits[0].object.userData.workpieceId;
         renderer.domElement.style.cursor = 'pointer';
       } else {
         stateRef.current.hoveredObjId = null;
@@ -606,13 +618,12 @@ export default function ArmLabHero() {
       }
       if (e.button !== 0) return;
       const moveDist = Math.hypot(e.clientX - downClient.x, e.clientY - downClient.y);
-      if (moveDist > 6) return; // User orbited the camera
+      if (moveDist > 6) return;
 
       const { nx, ny } = getCanvasNDC(e);
       rayNDC.set(nx, ny);
       raycaster.setFromCamera(rayNDC, camera);
 
-      // 1. Check direct click on any 3D workpiece (works in ANY mode!)
       const objHits = raycaster.intersectObjects(clickableMeshes, false);
       if (objHits.length > 0) {
         const hitId = objHits[0].object.userData.workpieceId;
@@ -624,13 +635,12 @@ export default function ArmLabHero() {
         return;
       }
 
-      // 2. In 'grasp' mode, clicking reachable table floor sets a Custom Drop Spot
       if (stateRef.current.mode === 'grasp') {
         const floorHits = raycaster.intersectObject(floorPlane, false);
         if (floorHits.length > 0) {
           const localPt = workcellGroup.worldToLocal(floorHits[0].point.clone());
           const r = Math.hypot(localPt.x, localPt.z);
-          if (r >= 0.4 && r <= 0.98 && localPt.z >= -0.1) {
+          if (r >= 0.4 && r <= 0.94 && localPt.z >= -0.08) {
             stateRef.current.customZonePos.set(localPt.x, 0, localPt.z);
             stateRef.current.dropZone = 'custom';
             stateRef.current.hasCustomZone = true;
@@ -687,13 +697,14 @@ export default function ArmLabHero() {
 
     const clock = new THREE.Clock();
     const desiredTarget = new THREE.Vector3();
+    const desiredQuat = new THREE.Quaternion();
     const eeWorld = new THREE.Vector3();
-    const tempA = new THREE.Vector3();
-    const tempB = new THREE.Vector3();
+    const pA = new THREE.Vector3();
+    const pB = new THREE.Vector3();
+    const pC = new THREE.Vector3();
     let uiTimer = 0;
     let rafId = 0;
 
-    // Auto-sort sequence for 'demo' mode
     const autoSequence = [
       { objId: 'cube', zone: 'zoneA' },
       { objId: 'prism', zone: 'zoneB' },
@@ -723,7 +734,6 @@ export default function ArmLabHero() {
       controls.update();
       particles.rotation.y += dt * 0.04;
 
-      // Update hover highlight ring on 3D workpieces
       if (st.hoveredObjId && workpieces[st.hoveredObjId] && !workpieces[st.hoveredObjId].attached) {
         const hwp = workpieces[st.hoveredObjId];
         hoverRing.visible = true;
@@ -733,7 +743,6 @@ export default function ArmLabHero() {
         hoverRing.visible = false;
       }
 
-      // Pulse active drop zone ring when in grasp/demo mode
       Object.entries(zoneRings).forEach(([k, ring]) => {
         if (!ring.visible) return;
         const isActiveZone = (st.mode === 'grasp' || st.mode === 'demo') && st.dropZone === k;
@@ -742,14 +751,15 @@ export default function ArmLabHero() {
       });
 
       let solveErr = 0.001;
+      let directIK = false;
 
       if (st.mode === 'track') {
         trajLine.visible = false;
         settleAnyAttachedObject(false);
 
-        const az = st.pointerNDC.x * 1.05;
-        const radius = 0.92 - 0.14 * Math.abs(st.pointerNDC.x);
-        const y = THREE.MathUtils.clamp(1.06 + st.pointerNDC.y * 0.52, 0.44, 1.62);
+        const az = st.pointerNDC.x * 0.95;
+        const radius = 0.84 - 0.12 * Math.abs(st.pointerNDC.x);
+        const y = THREE.MathUtils.clamp(0.76 + st.pointerNDC.y * 0.42, 0.24, 1.18);
         desiredTarget.set(
           baseX + Math.sin(az) * radius,
           y,
@@ -757,10 +767,12 @@ export default function ArmLabHero() {
         );
         st.pointerTarget.lerp(desiredTarget, 1 - Math.exp(-10 * dt));
 
-        const solved = solveArmIK(rig, st.currentAngles, st.pointerTarget, {
-          iterations: 10,
-          damping: 0.58,
-          j7Target: -st.pointerNDC.x * 0.65,
+        const trackQuat = makeForwardTrackQuat(st.pointerNDC.x, st.pointerNDC.y);
+        const solved = solvePoseIK(rig, st.currentAngles, st.pointerTarget, trackQuat, {
+          iterations: 16,
+          rotWeight: 0.45,
+          nullGain: 0.14,
+          baseX,
         });
         st.targetAngles = solved.angles;
         solveErr = solved.error;
@@ -770,7 +782,6 @@ export default function ArmLabHero() {
         reticle.lookAt(camera.position);
         outerRing.rotation.z = elapsed * 1.4;
       } else if (st.mode === 'grasp' || st.mode === 'demo') {
-        // In demo mode, queue next sorting step automatically when idle
         if (st.mode === 'demo' && !st.activeTask) {
           st.autoCooldown -= dt;
           if (st.autoCooldown <= 0) {
@@ -788,86 +799,130 @@ export default function ArmLabHero() {
 
         const task = st.activeTask;
         if (task) {
+          directIK = true;
           const wp = workpieces[task.objId];
           const src = task.srcPos;
           const dst = task.dstPos;
-          const pickEE = tempA.set(baseX + src.x, src.y + 0.135, src.z);
-          const pickHover = new THREE.Vector3(baseX + src.x, Math.max(0.64, src.y + 0.44), src.z);
-          const dropEE = tempB.set(baseX + dst.x, dst.y + 0.135, dst.z);
-          const dropHover = new THREE.Vector3(baseX + dst.x, Math.max(0.64, dst.y + 0.44), dst.z);
+          const pickHover = pA.set(baseX + src.x, src.y + 0.23, src.z);
+          const pickContact = pB.set(baseX + src.x, src.y, src.z);
+          const dropHover = pC.set(baseX + dst.x, dst.y + 0.23, dst.z);
+          const dropContact = new THREE.Vector3(baseX + dst.x, dst.y, dst.z);
+          const startWorld = new THREE.Vector3(
+            baseX + task.startPos.x,
+            task.startPos.y,
+            task.startPos.z,
+          );
 
           task.t += dt;
-          const dur = PHASE_DURATIONS[task.phase] || 0.85;
-          const u = smoothstep(task.t / dur);
+          const dur = PHASE_DURATIONS[task.phase] || 0.7;
+          const qU = quintic(task.t / dur);
 
           if (task.phase === 'approach') {
-            desiredTarget.lerpVectors(st.pointerTarget, pickHover, Math.min(1, u * 0.45 + 0.12));
+            desiredTarget.lerpVectors(startWorld, pickHover, qU);
+            desiredQuat.slerpQuaternions(task.startQuat, task.srcQuat, qU);
             st.targetFingers = HAND_GESTURES.open.slice();
-            if (task.t >= dur) {
-              task.phase = 'grasp';
-              task.t = 0;
-              setGraspPhase('grasp');
-            }
+          } else if (task.phase === 'descend') {
+            // Pure vertical straight-down descent so open thumb + 4 fingers cleanly straddle the workpiece
+            desiredTarget.lerpVectors(pickHover, pickContact, qU);
+            desiredQuat.copy(task.srcQuat);
+            st.targetFingers = HAND_GESTURES.open.slice();
           } else if (task.phase === 'grasp') {
-            if (task.t < dur * 0.55) {
-              const dU = smoothstep(task.t / (dur * 0.55));
-              desiredTarget.lerpVectors(pickHover, pickEE, dU);
-              st.targetFingers = HAND_GESTURES.open.slice();
-            } else {
-              desiredTarget.copy(pickEE);
-              st.targetFingers = wp.grip.slice();
-              if (!task.attachedInTask && task.t >= dur * 0.78) {
-                rig.graspMount.attach(wp.mesh);
-                wp.mesh.position.set(0, 0, 0);
-                wp.attached = true;
-                task.attachedInTask = true;
-                if (!task.settledAbove) {
-                  settleStackAbove(src, wp.id);
-                  task.settledAbove = true;
-                }
+            // Hold arm rock-steady at exact contact while fingers close onto opposite object surfaces
+            desiredTarget.copy(pickContact);
+            desiredQuat.copy(task.srcQuat);
+            st.targetFingers = wp.contactCurl.slice();
+            if (!task.attachedInTask && task.t >= dur * 0.78) {
+              // In-place attach preserves exact world position & orientation -> ZERO teleport/snap!
+              rig.handGroup.attach(wp.mesh);
+              wp.attached = true;
+              task.attachedInTask = true;
+              if (!task.settledAbove) {
+                settleStackAbove(src, wp.id);
+                task.settledAbove = true;
               }
             }
-            if (task.t >= dur) {
-              task.phase = 'transport';
-              task.t = 0;
-              setGraspPhase('transport');
-            }
           } else if (task.phase === 'transport') {
-            // Smooth parabolic transport arc from pickEE up & over to dropHover
-            desiredTarget.lerpVectors(pickEE, dropHover, u);
-            desiredTarget.y += Math.sin(u * Math.PI) * 0.42;
-            st.targetFingers = wp.grip.slice();
-            if (task.t >= dur) {
-              task.phase = 'release';
-              task.t = 0;
-              setGraspPhase('release');
-            }
-          } else if (task.phase === 'release') {
-            if (task.t < dur * 0.55) {
-              const dU = smoothstep(task.t / (dur * 0.55));
-              desiredTarget.lerpVectors(dropHover, dropEE, dU);
-              st.targetFingers = wp.grip.slice();
+            // 3-segment smooth transport: vertical lift -> level overhead arc -> pre-place hover
+            const liftH = Math.max(src.y, dst.y) + 0.25;
+            if (task.t < dur * 0.24) {
+              const u1 = quintic(task.t / (dur * 0.24));
+              desiredTarget.set(
+                baseX + src.x,
+                THREE.MathUtils.lerp(src.y, liftH, u1),
+                src.z,
+              );
+              desiredQuat.copy(task.srcQuat);
             } else {
-              desiredTarget.copy(dropEE);
+              const u2 = quintic((task.t - dur * 0.24) / (dur * 0.76));
+              const liftStart = new THREE.Vector3(baseX + src.x, liftH, src.z);
+              desiredTarget.lerpVectors(liftStart, dropHover, u2);
+              desiredTarget.y += Math.sin(u2 * Math.PI) * 0.18;
+              desiredQuat.slerpQuaternions(task.srcQuat, task.dstQuat, u2);
+            }
+            st.targetFingers = wp.contactCurl.slice();
+          } else if (task.phase === 'release') {
+            const descentFrac = 0.56;
+            if (task.t < dur * descentFrac) {
+              const u1 = quintic(task.t / (dur * descentFrac));
+              desiredTarget.lerpVectors(dropHover, dropContact, u1);
+              desiredQuat.copy(task.dstQuat);
+              st.targetFingers = wp.contactCurl.slice();
+            } else {
+              // Hold arm stationary on table contact while fingers open wide before lifting
+              desiredTarget.copy(dropContact);
+              desiredQuat.copy(task.dstQuat);
               st.targetFingers = HAND_GESTURES.open.slice();
               if (wp.attached && task.t >= dur * 0.72) {
                 workcellGroup.attach(wp.mesh);
                 wp.attached = false;
                 wp.restPos.copy(dst);
-                wp.mesh.position.copy(dst);
+                // Keep exact in-place XZ, gently level resting height to table/stack surface
+                wp.mesh.position.set(dst.x, dst.y, dst.z);
                 wp.mesh.rotation.set(0, 0, 0);
               }
             }
-            if (task.t >= dur) {
+          } else if (task.phase === 'retract') {
+            // Pure vertical lift straight up with open jaw so fingers never brush placed object
+            desiredTarget.lerpVectors(dropContact, dropHover, qU);
+            desiredQuat.copy(task.dstQuat);
+            st.targetFingers = HAND_GESTURES.open.slice();
+          }
+
+          // Solve 6-DOF DLS Pose IK tightly along continuous minimum-jerk trajectory
+          const solved = solvePoseIK(rig, st.currentAngles, desiredTarget, desiredQuat, {
+            iterations: 22,
+            rotWeight: 0.92,
+            nullGain: 0.15,
+            maxStep: 0.24,
+            baseX,
+          });
+          st.targetAngles = solved.angles;
+          solveErr = solved.error;
+
+          // Contact-gated phase transitions: advance only when duration elapsed AND pose converged!
+          const converged = solveErr < 0.006 || task.t > dur + 0.35;
+          if (task.t >= dur && converged) {
+            if (task.phase === 'approach') {
+              task.phase = 'descend';
+              task.t = 0;
+              setGraspPhase('descend');
+            } else if (task.phase === 'descend') {
+              task.phase = 'grasp';
+              task.t = 0;
+              setGraspPhase('grasp');
+            } else if (task.phase === 'grasp') {
+              task.phase = 'transport';
+              task.t = 0;
+              setGraspPhase('transport');
+            } else if (task.phase === 'transport') {
+              task.phase = 'release';
+              task.t = 0;
+              setGraspPhase('release');
+            } else if (task.phase === 'release') {
               task.phase = 'retract';
               task.t = 0;
               setGraspPhase('retract');
-            }
-          } else if (task.phase === 'retract') {
-            const readyPos = new THREE.Vector3(baseX + 0.14, 0.96, 0.68);
-            desiredTarget.lerpVectors(dropEE, readyPos, u);
-            st.targetFingers = HAND_GESTURES.open.slice();
-            if (task.t >= dur) {
+            } else if (task.phase === 'retract') {
               st.activeTask = null;
               st.autoCooldown = 0.55;
               trajLine.visible = false;
@@ -875,56 +930,51 @@ export default function ArmLabHero() {
             }
           }
 
-          st.pointerTarget.lerp(desiredTarget, 1 - Math.exp(-12 * dt));
-          const solved = solveArmIK(rig, st.currentAngles, st.pointerTarget, {
-            iterations: 12,
-            damping: 0.62,
-            j7Target: 0,
-          });
-          st.targetAngles = solved.angles;
-          solveErr = solved.error;
-
-          reticle.visible = true;
-          reticle.position.copy(st.pointerTarget);
-          reticle.lookAt(camera.position);
-          outerRing.rotation.z = elapsed * 2.1;
+          reticle.visible = false;
         } else {
-          // Attentive idle hover above the workcell ready for the user's next selection
+          // Attentive overhead ready hover above the workcell
           trajLine.visible = false;
           desiredTarget.set(
-            baseX + 0.16 + Math.sin(elapsed * 1.1) * 0.05,
-            0.96 + Math.cos(elapsed * 1.4) * 0.03,
-            0.66,
+            baseX + 0.18 + Math.sin(elapsed * 1.1) * 0.04,
+            0.78 + Math.cos(elapsed * 1.4) * 0.025,
+            0.58,
           );
+          const readyQuat = makeOverheadGraspQuat(0.18, 0.58);
           st.pointerTarget.lerp(desiredTarget, 1 - Math.exp(-6 * dt));
-          const solved = solveArmIK(rig, st.currentAngles, st.pointerTarget, {
-            iterations: 10,
-            damping: 0.55,
-            j7Target: 0,
+          const solved = solvePoseIK(rig, st.currentAngles, st.pointerTarget, readyQuat, {
+            iterations: 16,
+            rotWeight: 0.75,
+            nullGain: 0.15,
+            baseX,
           });
           st.targetAngles = solved.angles;
           solveErr = solved.error;
           reticle.visible = false;
         }
       } else if (st.mode === 'wave') {
+        // Compact 6-DOF Pose-IK Wave: elbow tucked low (y~0.48m), palm facing camera at y~1.0m (maxY <= 1.18m!)
         reticle.visible = false;
         trajLine.visible = false;
         settleAnyAttachedObject(false);
-        st.targetAngles = [
-          0.12,
-          -0.22,
-          0.15,
-          0.52 + Math.sin(elapsed * 4.5) * 0.22,
-          Math.sin(elapsed * 4.5) * 0.48,
-          0.25 + Math.cos(elapsed * 4.5) * 0.24,
-          Math.sin(elapsed * 4.5) * 0.35,
-        ];
+
+        const wavePose = makeWaveTargetPose(baseX, elapsed);
+        const solved = solvePoseIK(rig, st.currentAngles, wavePose.pos, wavePose.quat, {
+          iterations: 20,
+          rotWeight: 0.92,
+          nullGain: 0.16,
+          comfortAngles: [2.1, 1.15, 2.85, 1.9, 0.0, 0.3, 0.0],
+          baseX,
+        });
+        st.targetAngles = solved.angles;
+        solveErr = solved.error;
+
+        // Friendly open-hand gentle finger ripple
         st.targetFingers = [
-          0.15,
-          0.08 + Math.max(0, Math.sin(elapsed * 6)) * 0.14,
-          0.06 + Math.max(0, Math.sin(elapsed * 6 + 0.4)) * 0.14,
-          0.08 + Math.max(0, Math.sin(elapsed * 6 + 0.8)) * 0.14,
-          0.12 + Math.max(0, Math.sin(elapsed * 6 + 1.2)) * 0.16,
+          0.04,
+          0.03 + Math.max(0, Math.sin(elapsed * 5.2)) * 0.08,
+          0.02 + Math.max(0, Math.sin(elapsed * 5.2 + 0.35)) * 0.08,
+          0.03 + Math.max(0, Math.sin(elapsed * 5.2 + 0.7)) * 0.08,
+          0.04 + Math.max(0, Math.sin(elapsed * 5.2 + 1.05)) * 0.09,
         ];
       } else {
         reticle.visible = false;
@@ -937,7 +987,8 @@ export default function ArmLabHero() {
           ? HAND_GESTURES.grip
           : st.targetFingers;
 
-      const jointAlpha = 1 - Math.exp(-12 * dt);
+      // Tight servo response during active quintic grasp trajectory; silky smoothing elsewhere
+      const jointAlpha = directIK ? 1 - Math.exp(-26 * dt) : 1 - Math.exp(-11 * dt);
       const fingerAlpha = 1 - Math.exp(-14 * dt);
       for (let i = 0; i < 7; i += 1) {
         st.currentAngles[i] += (st.targetAngles[i] - st.currentAngles[i]) * jointAlpha;
@@ -956,15 +1007,18 @@ export default function ArmLabHero() {
       uiTimer += dt;
       if (uiTimer > 0.085) {
         uiTimer = 0;
-        const avgGrip = Math.round(
-          (st.currentFingers.reduce((a, b) => a + b, 0) / 5) * 100,
-        );
+        const holdingObj = Object.values(workpieces).some((wp) => wp.attached);
+        const rawAvg = st.currentFingers.reduce((a, b) => a + b, 0) / 5;
+        // When clamped onto a 70mm object at calibrated contact curl (~0.23), report realistic contact force %
+        const displayGrip = holdingObj
+          ? Math.min(96, Math.round((rawAvg / 0.24) * 90))
+          : Math.round(rawAvg * 100);
         setTelemetry({
           x: Number((eeWorld.x - baseX).toFixed(2)),
           y: Number(eeWorld.y.toFixed(2)),
           z: Number(eeWorld.z.toFixed(2)),
           errMm: Number((solveErr * 1000).toFixed(1)),
-          gripPct: avgGrip,
+          gripPct: displayGrip,
         });
         if (st.mode !== 'manual') {
           setJointAnglesUI(st.currentAngles.slice());

@@ -57,11 +57,12 @@ export const PROFILE_DATA = {
       },
       phases: {
         idle: { zh: '待命 · 请点击工件发起抓取', en: 'READY · SELECT OBJECT TO GRASP' },
-        approach: { zh: '1/4 规划接近预抓取位', en: '1/4 APPROACHING PRE-GRASP' },
-        grasp: { zh: '2/4 下降并五指闭合抓握', en: '2/4 DESCENDING & GRASPING' },
-        transport: { zh: '3/4 沿规划弧线搬运中', en: '3/4 ARC TRAJECTORY TRANSPORT' },
-        release: { zh: '4/4 精准放置并松开灵巧手', en: '4/4 PLACING & RELEASING' },
-        retract: { zh: '完成 · 安全抬升复位', en: 'DONE · RETRACTING SAFELY' },
+        approach: { zh: '1/5 对准工件正上方预抓取位', en: '1/5 ALIGNING OVERHEAD PRE-GRASP' },
+        descend: { zh: '2/5 垂直下降套入对置五指', en: '2/5 VERTICAL DESCENT OVER OBJECT' },
+        grasp: { zh: '3/5 静止闭合五指接触夹紧', en: '3/5 CLAMPING 5-FINGER CONTACT' },
+        transport: { zh: '4/5 垂直抬升并水平稳态搬运', en: '4/5 LEVEL VERTICAL LIFT & ARC' },
+        release: { zh: '5/5 垂直落位松爪释放', en: '5/5 VERTICAL SET-DOWN & RELEASE' },
+        retract: { zh: '完成 · 垂直抬升安全退出', en: 'DONE · VERTICAL SAFE RETRACT' },
       },
     },
     controls: {

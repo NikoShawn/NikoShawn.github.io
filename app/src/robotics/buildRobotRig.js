@@ -1,21 +1,21 @@
 import * as THREE from 'three';
 
 export const JOINT_LIMITS = [
-  { name: 'J1', axis: 'y', min: -Math.PI, max: Math.PI, home: 0.18 },
-  { name: 'J2', axis: 'z', min: -1.45, max: 1.45, home: -0.36 },
-  { name: 'J3', axis: 'y', min: -2.6, max: 2.6, home: 0.08 },
-  { name: 'J4', axis: 'z', min: -0.25, max: 2.25, home: 1.05 },
-  { name: 'J5', axis: 'y', min: -2.6, max: 2.6, home: -0.12 },
-  { name: 'J6', axis: 'z', min: -1.55, max: 1.55, home: 0.58 },
+  { name: 'J1', axis: 'y', min: -Math.PI, max: Math.PI, home: 1.85 },
+  { name: 'J2', axis: 'z', min: -1.6, max: 1.6, home: 0.42 },
+  { name: 'J3', axis: 'y', min: -3.0, max: 3.0, home: 0.0 },
+  { name: 'J4', axis: 'z', min: -0.4, max: 2.45, home: 1.48 },
+  { name: 'J5', axis: 'y', min: -3.0, max: 3.0, home: 0.0 },
+  { name: 'J6', axis: 'z', min: -1.95, max: 1.95, home: 0.92 },
   { name: 'J7', axis: 'y', min: -Math.PI, max: Math.PI, home: 0.0 },
 ];
 
 export const HAND_GESTURES = {
-  open: [0.06, 0.06, 0.06, 0.08, 0.1],
-  grip: [0.85, 0.92, 0.94, 0.95, 0.95],
-  pinch: [0.76, 0.78, 0.18, 0.14, 0.12],
-  point: [0.72, 0.05, 0.92, 0.94, 0.94],
-  victory: [0.78, 0.06, 0.06, 0.94, 0.94],
+  open: [0.02, 0.02, 0.02, 0.03, 0.04],
+  grip: [0.82, 0.88, 0.9, 0.92, 0.92],
+  pinch: [0.42, 0.44, 0.12, 0.08, 0.06],
+  point: [0.7, 0.02, 0.9, 0.92, 0.92],
+  victory: [0.72, 0.02, 0.02, 0.92, 0.92],
 };
 
 function makeMaterials() {
@@ -120,14 +120,14 @@ function createFinger(cfg, mats) {
       pivot.position.y = lengths[idx - 1];
     }
     const knuckle = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * (1 - idx * 0.1), radius * (1 - idx * 0.1), radius * 2.1, 14),
+      new THREE.CylinderGeometry(radius * (1 - idx * 0.08), radius * (1 - idx * 0.08), radius * 2.05, 14),
       mats.housing,
     );
     knuckle.rotation.z = Math.PI / 2;
     pivot.add(knuckle);
 
-    const rTop = radius * (0.94 - idx * 0.12);
-    const rBot = radius * (1.0 - idx * 0.1);
+    const rTop = radius * (0.94 - idx * 0.1);
+    const rBot = radius * (1.0 - idx * 0.08);
     const seg = new THREE.Mesh(
       new THREE.CylinderGeometry(rTop, rBot, len, 14),
       idx === lengths.length - 1 ? mats.darkCarbon : mats.shell,
@@ -137,12 +137,13 @@ function createFinger(cfg, mats) {
     pivot.add(seg);
 
     if (idx === lengths.length - 1) {
-      const tip = new THREE.Mesh(new THREE.SphereGeometry(rTop * 1.05, 14, 12), mats.rubber);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(rTop * 1.08, 14, 12), mats.rubber);
       tip.position.y = len;
       pivot.add(tip);
 
-      const tactile = new THREE.Mesh(new THREE.BoxGeometry(rTop * 1.1, len * 0.45, 0.004), mats.signal);
-      tactile.position.set(0, len * 0.68, rTop * 0.85);
+      // Inner friction tactile pad facing +Z of finger local frame (inward toward grasped object)
+      const tactile = new THREE.Mesh(new THREE.BoxGeometry(rTop * 1.25, len * 0.55, 0.005), mats.signal);
+      tactile.position.set(0, len * 0.65, rTop * 0.88);
       pivot.add(tactile);
     }
 
@@ -286,61 +287,75 @@ export function buildRobotRig() {
   wristStatusRing.position.y = 0.044;
   j7.add(wristStatusRing);
 
-  // 5-Finger Dexterous Hand (XHAND-inspired)
+  // 5-Finger Opposable Dexterous Hand (calibrated jaw opposition for realistic grasping)
   const handGroup = new THREE.Group();
   handGroup.name = 'DexterousHand';
   handGroup.position.set(0, 0.05, 0);
   j7.add(handGroup);
 
-  const palmBase = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.145, 0.052), mats.housing);
-  palmBase.position.y = 0.076;
+  // Main palm chassis shifted slightly toward -Z to create clean opposition pocket centered at z=+0.023
+  const palmBase = new THREE.Mesh(new THREE.BoxGeometry(0.142, 0.142, 0.062), mats.housing);
+  palmBase.position.set(0, 0.075, -0.012);
   palmBase.castShadow = true;
   handGroup.add(palmBase);
 
-  const palmBackPlate = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.122, 0.016), mats.shell);
-  palmBackPlate.position.set(0, 0.078, -0.028);
+  const palmBackPlate = new THREE.Mesh(new THREE.BoxGeometry(0.124, 0.12, 0.016), mats.shell);
+  palmBackPlate.position.set(0, 0.077, -0.046);
   handGroup.add(palmBackPlate);
 
-  const palmTactile = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.082, 0.006), mats.signal);
-  palmTactile.position.set(0, 0.08, 0.028);
+  // Glowing inner palm tactile sensor
+  const palmTactile = new THREE.Mesh(new THREE.BoxGeometry(0.094, 0.082, 0.006), mats.signal);
+  palmTactile.position.set(0, 0.08, 0.021);
   handGroup.add(palmTactile);
 
+  // Sculpted thumb opposition bridge extending to front jaw side (z = +0.088)
+  const thumbBridge = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.048, 0.086), mats.housing);
+  thumbBridge.position.set(-0.01, 0.114, 0.046);
+  thumbBridge.castShadow = true;
+  handGroup.add(thumbBridge);
+
+  const thumbCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.024, 16), mats.copper);
+  thumbCollar.position.set(-0.01, 0.136, 0.086);
+  handGroup.add(thumbCollar);
+
+  // Opposing thumb at z=+0.088 rotated PI around Y so +rotation.x curls directly inward (-Z) opposing the 4 fingers!
+  // 4 fingers at z=-0.042 curl directly inward (+Z) toward the thumb!
   const fingerConfigs = [
     {
       name: 'Thumb',
-      basePos: new THREE.Vector3(-0.08, 0.055, 0.022),
-      baseRotY: 0.72,
-      baseRotZ: 0.52,
-      lengths: [0.055, 0.048, 0.04],
-      radius: 0.0145,
+      basePos: new THREE.Vector3(-0.01, 0.146, 0.088),
+      baseRotY: Math.PI,
+      baseRotZ: 0,
+      lengths: [0.056, 0.046, 0.038],
+      radius: 0.014,
     },
     {
       name: 'Index',
-      basePos: new THREE.Vector3(-0.052, 0.148, 0.004),
-      baseRotZ: 0.07,
+      basePos: new THREE.Vector3(-0.051, 0.148, -0.042),
+      baseRotZ: 0.04,
+      lengths: [0.062, 0.046, 0.036],
+      radius: 0.0128,
+    },
+    {
+      name: 'Middle',
+      basePos: new THREE.Vector3(-0.017, 0.15, -0.042),
+      baseRotZ: 0.01,
       lengths: [0.064, 0.048, 0.036],
       radius: 0.013,
     },
     {
-      name: 'Middle',
-      basePos: new THREE.Vector3(-0.017, 0.154, 0.004),
-      baseRotZ: 0.01,
-      lengths: [0.072, 0.052, 0.038],
-      radius: 0.0132,
-    },
-    {
       name: 'Ring',
-      basePos: new THREE.Vector3(0.019, 0.15, 0.004),
-      baseRotZ: -0.03,
-      lengths: [0.065, 0.048, 0.036],
-      radius: 0.0126,
+      basePos: new THREE.Vector3(0.018, 0.148, -0.042),
+      baseRotZ: -0.02,
+      lengths: [0.062, 0.046, 0.035],
+      radius: 0.0124,
     },
     {
       name: 'Pinky',
-      basePos: new THREE.Vector3(0.053, 0.142, 0.004),
-      baseRotZ: -0.08,
-      lengths: [0.052, 0.04, 0.032],
-      radius: 0.0112,
+      basePos: new THREE.Vector3(0.051, 0.144, -0.042),
+      baseRotZ: -0.05,
+      lengths: [0.054, 0.042, 0.033],
+      radius: 0.0114,
     },
   ];
 
@@ -350,17 +365,12 @@ export function buildRobotRig() {
     return f;
   });
 
-  // End-Effector Anchor at grasp center
+  // Exact 3D Grasp Pocket Center between Opposing Thumb & 4-Finger Pads
+  // At curl=0.02 -> ~150mm open jaw clearance; at curl=0.23 -> ~68-72mm surface contact!
   const eeAnchor = new THREE.Object3D();
   eeAnchor.name = 'EEAnchor';
-  eeAnchor.position.set(0, 0.21, 0.055);
+  eeAnchor.position.set(0, 0.255, 0.023);
   handGroup.add(eeAnchor);
-
-  // Grasp Mount for Pick & Place cube attachment
-  const graspMount = new THREE.Object3D();
-  graspMount.name = 'GraspMount';
-  graspMount.position.set(0, 0.155, 0.078);
-  handGroup.add(graspMount);
 
   const joints = [j1, j2, j3, j4, j5, j6, j7];
 
@@ -382,23 +392,15 @@ export function buildRobotRig() {
       const c = THREE.MathUtils.clamp(curls[i] ?? 0, 0, 1);
       sum += c;
       const { pivots } = fingers[i];
-      if (i === 0) {
-        // Thumb opposition & curl
-        pivots[0].rotation.x = 0.22 + c * 0.65;
-        pivots[0].rotation.z = -0.1 - c * 0.42;
-        pivots[1].rotation.x = 0.12 + c * 0.85;
-        pivots[2].rotation.x = 0.08 + c * 0.8;
-      } else {
-        pivots[0].rotation.x = 0.08 + c * 1.12;
-        pivots[1].rotation.x = 0.08 + c * 1.24;
-        pivots[2].rotation.x = 0.06 + c * 0.96;
-      }
+      // Negative base angle at c=0 splays jaw wide open (~155mm) for clean collision-free overhead approach!
+      pivots[0].rotation.x = -0.22 + c * 0.92;
+      pivots[1].rotation.x = 0.04 + c * 0.88;
+      pivots[2].rotation.x = 0.04 + c * 0.72;
     }
     const avg = sum / fingers.length;
-    mats.signal.emissiveIntensity = 0.75 + avg * 1.05;
+    mats.signal.emissiveIntensity = 0.75 + avg * 1.15;
   }
 
-  // Initialize home pose
   applyJointAngles(JOINT_LIMITS.map((j) => j.home));
   applyFingerCurls(HAND_GESTURES.open);
 
@@ -406,8 +408,8 @@ export function buildRobotRig() {
     root,
     joints,
     fingers,
+    handGroup,
     eeAnchor,
-    graspMount,
     materials: mats,
     applyJointAngles,
     applyFingerCurls,
