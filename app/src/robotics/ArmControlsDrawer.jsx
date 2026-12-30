@@ -69,7 +69,7 @@ export default function ArmControlsDrawer({
       {open && (
         <aside className="arm-drawer hud-frame" aria-label={ctrl.openBtn[lang]}>
           <div className="drawer-mode-bar">
-            {['track', 'demo', 'wave', 'home'].map((m) => (
+            {['track', 'grasp', 'demo', 'wave'].map((m) => (
               <button
                 key={m}
                 type="button"
@@ -80,6 +80,14 @@ export default function ArmControlsDrawer({
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className={`mode-btn ${mode === 'home' ? 'active' : ''}`}
+            style={{ width: '100%', marginBottom: 12 }}
+            onClick={() => onChangeMode('home')}
+          >
+            ⌂ {copy.modes.home[lang]}
+          </button>
 
           {mode === 'manual' && (
             <button

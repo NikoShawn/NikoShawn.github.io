@@ -26,15 +26,43 @@ export const PROFILE_DATA = {
     ctaPrimary: { zh: '进入在线算法仿真台', en: 'Explore Algo Sims' },
     ctaSecondary: { zh: '查看研究与项目', en: 'Research & Projects' },
     guide: {
-      zh: '移动鼠标引导 7 轴机械臂 · 长按闭合五指灵巧手 · 拖拽背景 360° 观察 · 右侧展开精密控制台',
-      en: 'Move pointer to guide 7-DOF arm · Hold to grasp with 5-finger hand · Drag background to orbit · Open controls on right',
+      zh: '下方可一键切换「鼠标 IK / 点选抓取」 · 直接点击桌面 3D 工件即可抓取 · 拖拽背景 360° 观察',
+      en: 'Switch between Pointer IK & Select-to-Grasp below · Click any 3D object on table to grasp · Drag background to orbit',
     },
     modes: {
-      track: { zh: '鼠标 IK 追踪', en: 'Pointer IK' },
-      demo: { zh: '自动抓取演示', en: 'Pick & Place' },
-      wave: { zh: '挥手致意', en: 'Wave' },
+      track: { zh: '鼠标跟随 IK', en: 'Pointer IK' },
+      grasp: { zh: '点选目标抓取', en: 'Select & Grasp' },
+      demo: { zh: '自动连续分拣', en: 'Auto Sort' },
+      wave: { zh: '挥手互动', en: 'Wave' },
       home: { zh: '零位复位', en: 'Home' },
       manual: { zh: '手动关节控制', en: 'Manual Joints' },
+    },
+    grasp: {
+      pickLabel: { zh: '点选抓取工件', en: 'Pick Object' },
+      placeLabel: { zh: '目标落点', en: 'Drop Target' },
+      objects: {
+        cube: { zh: '钴蓝方块', en: 'Cobalt Cube', color: '#0284c7' },
+        prism: { zh: '琥珀棱柱', en: 'Amber Prism', color: '#d97706' },
+        core: { zh: '翡翠多面体', en: 'Emerald Core', color: '#059669' },
+      },
+      zones: {
+        zoneA: { zh: '一号工位 A', en: 'Zone A' },
+        zoneB: { zh: '二号工位 B', en: 'Zone B' },
+        custom: { zh: '桌面点击落点', en: 'Custom Spot' },
+      },
+      resetBtn: { zh: '重置工件', en: 'Reset Workcell' },
+      hint: {
+        zh: '直接点击 3D 工件或下方按钮即可抓取 · 点击桌面空白处可指定自定义落点（支持自动叠放）',
+        en: 'Click any 3D object or button below to grasp · Click table floor to set custom drop spot (auto-stacking supported)',
+      },
+      phases: {
+        idle: { zh: '待命 · 请点击工件发起抓取', en: 'READY · SELECT OBJECT TO GRASP' },
+        approach: { zh: '1/4 规划接近预抓取位', en: '1/4 APPROACHING PRE-GRASP' },
+        grasp: { zh: '2/4 下降并五指闭合抓握', en: '2/4 DESCENDING & GRASPING' },
+        transport: { zh: '3/4 沿规划弧线搬运中', en: '3/4 ARC TRAJECTORY TRANSPORT' },
+        release: { zh: '4/4 精准放置并松开灵巧手', en: '4/4 PLACING & RELEASING' },
+        retract: { zh: '完成 · 安全抬升复位', en: 'DONE · RETRACTING SAFELY' },
+      },
     },
     controls: {
       openBtn: { zh: '机械臂控制台', en: 'ARM CONTROLS' },
